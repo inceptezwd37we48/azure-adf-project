@@ -1,0 +1,16 @@
+{
+	"name": "wd37we48adf",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true,
+			"isExplicitlySet": false
+		}
+	},
+	"location": "eastus",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "0b76c57d-5834-459f-856a-4f32cb95e8a7",
+		"tenantId": "eac2f970-3504-45f1-b5f3-aea008bb407b"
+	}
+}
