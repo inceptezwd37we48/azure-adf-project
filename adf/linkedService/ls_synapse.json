@@ -1,0 +1,9 @@
+{
+  "name": "ls_synapse",
+  "properties": {
+    "type": "AzureSqlDW",
+    "typeProperties": {
+      "connectionString": "Data Source=tcp:<synapse-workspace>.sql.azuresynapse.net,1433;Initial Catalog=novatel_dw;Encrypt=True;Connection Timeout=60"
+    }
+  }
+}

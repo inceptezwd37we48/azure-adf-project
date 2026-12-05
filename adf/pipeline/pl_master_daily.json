@@ -1,0 +1,284 @@
+{
+  "name": "pl_master_daily",
+  "properties": {
+    "parameters": {
+      "batch_date": {
+        "type": "string"
+      },
+      "lookback_days": {
+        "type": "string",
+        "defaultValue": "3"
+      },
+      "storage_account": {
+        "type": "string",
+        "defaultValue": "<storage-account>"
+      },
+      "reject_alert_pct": {
+        "type": "string",
+        "defaultValue": "2.0"
+      }
+    },
+    "activities": [
+      {
+        "name": "ingest_files",
+        "type": "ExecutePipeline",
+        "typeProperties": {
+          "pipeline": {
+            "referenceName": "pl_ingest_files",
+            "type": "PipelineReference"
+          },
+          "waitOnCompletion": true,
+          "parameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "ingest_sql",
+        "type": "ExecutePipeline",
+        "typeProperties": {
+          "pipeline": {
+            "referenceName": "pl_ingest_sql_incremental",
+            "type": "PipelineReference"
+          },
+          "waitOnCompletion": true,
+          "parameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "nb_bronze",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "ingest_files",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          },
+          {
+            "activity": "ingest_sql",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/01_bronze",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@pipeline().parameters.lookback_days",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel"
+          }
+        }
+      },
+      {
+        "name": "nb_silver",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_bronze",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/02_silver",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@pipeline().parameters.lookback_days",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel"
+          }
+        }
+      },
+      {
+        "name": "gate_silver_quality",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "nb_silver",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@greater(float(json(activity('nb_silver').output.runOutput).max_reject_pct), float(pipeline().parameters.reject_alert_pct))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [
+            {
+              "name": "fail_dq",
+              "type": "Fail",
+              "typeProperties": {
+                "message": {
+                  "value": "@concat('Silver reject rate above threshold: ', activity('nb_silver').output.runOutput)",
+                  "type": "Expression"
+                },
+                "errorCode": "DQ_REJECT_RATE"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "nb_gold",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "gate_silver_quality",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/03_gold",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@pipeline().parameters.lookback_days",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel"
+          }
+        }
+      },
+      {
+        "name": "nb_export_for_synapse",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_gold",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/04_export_for_synapse",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@pipeline().parameters.lookback_days",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel"
+          }
+        }
+      },
+      {
+        "name": "load_synapse",
+        "type": "ExecutePipeline",
+        "typeProperties": {
+          "pipeline": {
+            "referenceName": "pl_load_synapse",
+            "type": "PipelineReference"
+          },
+          "waitOnCompletion": true,
+          "parameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.batch_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@pipeline().parameters.lookback_days",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            }
+          }
+        },
+        "dependsOn": [
+          {
+            "activity": "nb_export_for_synapse",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

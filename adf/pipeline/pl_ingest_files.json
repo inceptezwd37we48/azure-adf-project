@@ -1,0 +1,324 @@
+{
+  "name": "pl_ingest_files",
+  "properties": {
+    "parameters": {
+      "batch_date": {
+        "type": "string"
+      }
+    },
+    "activities": [
+      {
+        "name": "lkp_file_entities",
+        "type": "Lookup",
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "SELECT * FROM cfg.v_active_file_entities",
+              "type": "Expression"
+            }
+          },
+          "dataset": {
+            "referenceName": "ds_sql_config",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "for_each_file_entity",
+        "type": "ForEach",
+        "dependsOn": [
+          {
+            "activity": "lkp_file_entities",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "items": {
+            "value": "@activity('lkp_file_entities').output.value",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 6,
+          "activities": [
+            {
+              "name": "log_start",
+              "type": "SqlServerStoredProcedure",
+              "linkedServiceName": {
+                "referenceName": "ls_sql_config",
+                "type": "LinkedServiceReference"
+              },
+              "typeProperties": {
+                "storedProcedureName": "cfg.usp_log_start",
+                "storedProcedureParameters": {
+                  "run_id": {
+                    "value": {
+                      "value": "@pipeline().RunId",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "pipeline_name": {
+                    "value": "pl_ingest_files",
+                    "type": "String"
+                  },
+                  "entity_name": {
+                    "value": {
+                      "value": "@item().entity_name",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "batch_date": {
+                    "value": {
+                      "value": "@pipeline().parameters.batch_date",
+                      "type": "Expression"
+                    },
+                    "type": "DateTime"
+                  }
+                }
+              }
+            },
+            {
+              "name": "chk_source_folder",
+              "type": "GetMetadata",
+              "dependsOn": [
+                {
+                  "activity": "log_start",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ],
+              "typeProperties": {
+                "dataset": {
+                  "referenceName": "ds_adls_binary",
+                  "type": "DatasetReference",
+                  "parameters": {
+                    "container": "sourcedrop",
+                    "folder": {
+                      "value": "@concat(item().source_folder, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                      "type": "Expression"
+                    }
+                  }
+                },
+                "fieldList": [
+                  "exists"
+                ],
+                "storeSettings": {
+                  "type": "AzureBlobFSReadSettings"
+                }
+              }
+            },
+            {
+              "name": "if_files_exist",
+              "type": "IfCondition",
+              "dependsOn": [
+                {
+                  "activity": "chk_source_folder",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ],
+              "typeProperties": {
+                "expression": {
+                  "value": "@activity('chk_source_folder').output.exists",
+                  "type": "Expression"
+                },
+                "ifTrueActivities": [
+                  {
+                    "name": "copy_to_landing",
+                    "type": "Copy",
+                    "typeProperties": {
+                      "source": {
+                        "type": "BinarySource",
+                        "storeSettings": {
+                          "type": "AzureBlobFSReadSettings",
+                          "recursive": false,
+                          "wildcardFolderPath": {
+                            "value": "@concat(item().source_folder, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                            "type": "Expression"
+                          },
+                          "wildcardFileName": {
+                            "value": "@item().file_pattern",
+                            "type": "Expression"
+                          }
+                        }
+                      },
+                      "sink": {
+                        "type": "BinarySink",
+                        "storeSettings": {
+                          "type": "AzureBlobFSWriteSettings",
+                          "copyBehavior": "PreserveHierarchy"
+                        }
+                      }
+                    },
+                    "inputs": [
+                      {
+                        "referenceName": "ds_adls_binary",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "container": "sourcedrop",
+                          "folder": ""
+                        }
+                      }
+                    ],
+                    "outputs": [
+                      {
+                        "referenceName": "ds_adls_binary",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "container": "landing",
+                          "folder": {
+                            "value": "@concat(item().landing_source, '/', item().entity_name, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                            "type": "Expression"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "name": "log_ok",
+                    "type": "SqlServerStoredProcedure",
+                    "linkedServiceName": {
+                      "referenceName": "ls_sql_config",
+                      "type": "LinkedServiceReference"
+                    },
+                    "typeProperties": {
+                      "storedProcedureName": "cfg.usp_log_end",
+                      "storedProcedureParameters": {
+                        "run_id": {
+                          "value": {
+                            "value": "@pipeline().RunId",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "entity_name": {
+                          "value": {
+                            "value": "@item().entity_name",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "status": {
+                          "value": "SUCCEEDED",
+                          "type": "String"
+                        },
+                        "rows_read": {
+                          "value": {
+                            "value": "@activity('copy_to_landing').output.filesRead",
+                            "type": "Expression"
+                          },
+                          "type": "Int64"
+                        },
+                        "rows_written": {
+                          "value": {
+                            "value": "@activity('copy_to_landing').output.filesWritten",
+                            "type": "Expression"
+                          },
+                          "type": "Int64"
+                        }
+                      }
+                    },
+                    "dependsOn": [
+                      {
+                        "activity": "copy_to_landing",
+                        "dependencyConditions": [
+                          "Succeeded"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "name": "log_failed",
+                    "type": "SqlServerStoredProcedure",
+                    "linkedServiceName": {
+                      "referenceName": "ls_sql_config",
+                      "type": "LinkedServiceReference"
+                    },
+                    "typeProperties": {
+                      "storedProcedureName": "cfg.usp_log_end",
+                      "storedProcedureParameters": {
+                        "run_id": {
+                          "value": {
+                            "value": "@pipeline().RunId",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "entity_name": {
+                          "value": {
+                            "value": "@item().entity_name",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "status": {
+                          "value": "FAILED",
+                          "type": "String"
+                        },
+                        "error_message": {
+                          "value": {
+                            "value": "@activity('copy_to_landing').error.message",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        }
+                      }
+                    },
+                    "dependsOn": [
+                      {
+                        "activity": "copy_to_landing",
+                        "dependencyConditions": [
+                          "Failed"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "ifFalseActivities": [
+                  {
+                    "name": "log_no_files",
+                    "type": "SqlServerStoredProcedure",
+                    "linkedServiceName": {
+                      "referenceName": "ls_sql_config",
+                      "type": "LinkedServiceReference"
+                    },
+                    "typeProperties": {
+                      "storedProcedureName": "cfg.usp_log_end",
+                      "storedProcedureParameters": {
+                        "run_id": {
+                          "value": {
+                            "value": "@pipeline().RunId",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "entity_name": {
+                          "value": {
+                            "value": "@item().entity_name",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "status": {
+                          "value": "SUCCEEDED_NO_FILES",
+                          "type": "String"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

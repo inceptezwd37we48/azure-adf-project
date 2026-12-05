@@ -1,0 +1,11 @@
+{
+  "name": "ds_synapse",
+  "properties": {
+    "type": "AzureSqlDWTable",
+    "linkedServiceName": {
+      "referenceName": "ls_synapse",
+      "type": "LinkedServiceReference"
+    },
+    "typeProperties": {}
+  }
+}

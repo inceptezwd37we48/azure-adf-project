@@ -1,0 +1,9 @@
+{
+  "name": "ls_sql_source",
+  "properties": {
+    "type": "AzureSqlDatabase",
+    "typeProperties": {
+      "connectionString": "Data Source=tcp:<sql-server>.database.windows.net,1433;Initial Catalog=sqldb-novatel-source;Encrypt=True;Connection Timeout=30"
+    }
+  }
+}

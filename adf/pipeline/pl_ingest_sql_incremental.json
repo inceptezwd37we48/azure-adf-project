@@ -1,0 +1,370 @@
+{
+  "name": "pl_ingest_sql_incremental",
+  "properties": {
+    "parameters": {
+      "batch_date": {
+        "type": "string"
+      }
+    },
+    "activities": [
+      {
+        "name": "lkp_sql_entities",
+        "type": "Lookup",
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "SELECT * FROM cfg.v_active_sql_entities",
+              "type": "Expression"
+            }
+          },
+          "dataset": {
+            "referenceName": "ds_sql_config",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "for_each_sql_entity",
+        "type": "ForEach",
+        "dependsOn": [
+          {
+            "activity": "lkp_sql_entities",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "items": {
+            "value": "@activity('lkp_sql_entities').output.value",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "log_start",
+              "type": "SqlServerStoredProcedure",
+              "linkedServiceName": {
+                "referenceName": "ls_sql_config",
+                "type": "LinkedServiceReference"
+              },
+              "typeProperties": {
+                "storedProcedureName": "cfg.usp_log_start",
+                "storedProcedureParameters": {
+                  "run_id": {
+                    "value": {
+                      "value": "@pipeline().RunId",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "pipeline_name": {
+                    "value": "pl_ingest_sql_incremental",
+                    "type": "String"
+                  },
+                  "entity_name": {
+                    "value": {
+                      "value": "@item().entity_name",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "batch_date": {
+                    "value": {
+                      "value": "@pipeline().parameters.batch_date",
+                      "type": "Expression"
+                    },
+                    "type": "DateTime"
+                  }
+                }
+              }
+            },
+            {
+              "name": "if_incremental",
+              "type": "IfCondition",
+              "dependsOn": [
+                {
+                  "activity": "log_start",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ],
+              "typeProperties": {
+                "expression": {
+                  "value": "@equals(item().load_type, 'INCREMENTAL')",
+                  "type": "Expression"
+                },
+                "ifTrueActivities": [
+                  {
+                    "name": "lkp_old_watermark",
+                    "type": "Lookup",
+                    "typeProperties": {
+                      "source": {
+                        "type": "AzureSqlSource",
+                        "sqlReaderQuery": {
+                          "value": "SELECT CONVERT(varchar(10), last_watermark, 23) AS last_watermark FROM cfg.watermark WHERE entity_name = '@{item().entity_name}'",
+                          "type": "Expression"
+                        }
+                      },
+                      "dataset": {
+                        "referenceName": "ds_sql_config",
+                        "type": "DatasetReference"
+                      },
+                      "firstRowOnly": true
+                    }
+                  },
+                  {
+                    "name": "copy_incremental",
+                    "type": "Copy",
+                    "inputs": [
+                      {
+                        "referenceName": "ds_sql_source",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "schema_name": {
+                            "value": "@item().source_schema",
+                            "type": "Expression"
+                          },
+                          "table_name": {
+                            "value": "@item().source_table",
+                            "type": "Expression"
+                          }
+                        }
+                      }
+                    ],
+                    "outputs": [
+                      {
+                        "referenceName": "ds_adls_parquet",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "container": "landing",
+                          "folder": {
+                            "value": "@concat(item().landing_source, '/', item().entity_name, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                            "type": "Expression"
+                          },
+                          "file": {
+                            "value": "@concat(item().entity_name, '_', formatDateTime(pipeline().parameters.batch_date, 'yyyyMMdd'), '.parquet')",
+                            "type": "Expression"
+                          }
+                        }
+                      }
+                    ],
+                    "typeProperties": {
+                      "source": {
+                        "type": "AzureSqlSource",
+                        "sqlReaderQuery": {
+                          "value": "SELECT * FROM @{item().source_schema}.@{item().source_table} WHERE @{item().watermark_column} > '@{activity('lkp_old_watermark').output.firstRow.last_watermark}' AND @{item().watermark_column} <= '@{pipeline().parameters.batch_date}'",
+                          "type": "Expression"
+                        },
+                        "queryTimeout": "02:00:00"
+                      },
+                      "sink": {
+                        "type": "ParquetSink",
+                        "storeSettings": {
+                          "type": "AzureBlobFSWriteSettings"
+                        },
+                        "formatSettings": {
+                          "type": "ParquetWriteSettings"
+                        }
+                      }
+                    },
+                    "dependsOn": [
+                      {
+                        "activity": "lkp_old_watermark",
+                        "dependencyConditions": [
+                          "Succeeded"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "name": "update_watermark",
+                    "type": "SqlServerStoredProcedure",
+                    "linkedServiceName": {
+                      "referenceName": "ls_sql_config",
+                      "type": "LinkedServiceReference"
+                    },
+                    "typeProperties": {
+                      "storedProcedureName": "cfg.usp_update_watermark",
+                      "storedProcedureParameters": {
+                        "entity_name": {
+                          "value": {
+                            "value": "@item().entity_name",
+                            "type": "Expression"
+                          },
+                          "type": "String"
+                        },
+                        "new_watermark": {
+                          "value": {
+                            "value": "@pipeline().parameters.batch_date",
+                            "type": "Expression"
+                          },
+                          "type": "DateTime"
+                        }
+                      }
+                    },
+                    "dependsOn": [
+                      {
+                        "activity": "copy_incremental",
+                        "dependencyConditions": [
+                          "Succeeded"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "ifFalseActivities": [
+                  {
+                    "name": "copy_full",
+                    "type": "Copy",
+                    "inputs": [
+                      {
+                        "referenceName": "ds_sql_source",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "schema_name": {
+                            "value": "@item().source_schema",
+                            "type": "Expression"
+                          },
+                          "table_name": {
+                            "value": "@item().source_table",
+                            "type": "Expression"
+                          }
+                        }
+                      }
+                    ],
+                    "outputs": [
+                      {
+                        "referenceName": "ds_adls_parquet",
+                        "type": "DatasetReference",
+                        "parameters": {
+                          "container": "landing",
+                          "folder": {
+                            "value": "@concat(item().landing_source, '/', item().entity_name, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                            "type": "Expression"
+                          },
+                          "file": {
+                            "value": "@concat(item().entity_name, '_', formatDateTime(pipeline().parameters.batch_date, 'yyyyMMdd'), '.parquet')",
+                            "type": "Expression"
+                          }
+                        }
+                      }
+                    ],
+                    "typeProperties": {
+                      "source": {
+                        "type": "AzureSqlSource",
+                        "sqlReaderQuery": {
+                          "value": "SELECT * FROM @{item().source_schema}.@{item().source_table}",
+                          "type": "Expression"
+                        },
+                        "queryTimeout": "02:00:00"
+                      },
+                      "sink": {
+                        "type": "ParquetSink",
+                        "storeSettings": {
+                          "type": "AzureBlobFSWriteSettings"
+                        },
+                        "formatSettings": {
+                          "type": "ParquetWriteSettings"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "name": "log_ok",
+              "type": "SqlServerStoredProcedure",
+              "linkedServiceName": {
+                "referenceName": "ls_sql_config",
+                "type": "LinkedServiceReference"
+              },
+              "typeProperties": {
+                "storedProcedureName": "cfg.usp_log_end",
+                "storedProcedureParameters": {
+                  "run_id": {
+                    "value": {
+                      "value": "@pipeline().RunId",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "entity_name": {
+                    "value": {
+                      "value": "@item().entity_name",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "status": {
+                    "value": "SUCCEEDED",
+                    "type": "String"
+                  }
+                }
+              },
+              "dependsOn": [
+                {
+                  "activity": "if_incremental",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "log_failed",
+              "type": "SqlServerStoredProcedure",
+              "linkedServiceName": {
+                "referenceName": "ls_sql_config",
+                "type": "LinkedServiceReference"
+              },
+              "typeProperties": {
+                "storedProcedureName": "cfg.usp_log_end",
+                "storedProcedureParameters": {
+                  "run_id": {
+                    "value": {
+                      "value": "@pipeline().RunId",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "entity_name": {
+                    "value": {
+                      "value": "@item().entity_name",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "status": {
+                    "value": "FAILED",
+                    "type": "String"
+                  },
+                  "error_message": {
+                    "value": {
+                      "value": "@concat('Copy failed - see ADF monitor for run ', pipeline().RunId)",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  }
+                }
+              },
+              "dependsOn": [
+                {
+                  "activity": "if_incremental",
+                  "dependencyConditions": [
+                    "Failed"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

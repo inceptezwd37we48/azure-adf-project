@@ -1,0 +1,279 @@
+{
+  "name": "pl_backfill",
+  "properties": {
+    "parameters": {
+      "start_date": {
+        "type": "string"
+      },
+      "end_date": {
+        "type": "string"
+      },
+      "storage_account": {
+        "type": "string",
+        "defaultValue": "<storage-account>"
+      }
+    },
+    "activities": [
+      {
+        "name": "for_each_day",
+        "type": "ForEach",
+        "typeProperties": {
+          "items": {
+            "value": "@range(0, add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1))",
+            "type": "Expression"
+          },
+          "isSequential": true,
+          "activities": [
+            {
+              "name": "ingest_files_day",
+              "type": "ExecutePipeline",
+              "typeProperties": {
+                "pipeline": {
+                  "referenceName": "pl_ingest_files",
+                  "type": "PipelineReference"
+                },
+                "waitOnCompletion": true,
+                "parameters": {
+                  "batch_date": {
+                    "value": "@formatDateTime(adddays(pipeline().parameters.start_date, item()), 'yyyy-MM-dd')",
+                    "type": "Expression"
+                  }
+                }
+              }
+            },
+            {
+              "name": "ingest_sql_day",
+              "type": "ExecutePipeline",
+              "typeProperties": {
+                "pipeline": {
+                  "referenceName": "pl_ingest_sql_incremental",
+                  "type": "PipelineReference"
+                },
+                "waitOnCompletion": true,
+                "parameters": {
+                  "batch_date": {
+                    "value": "@formatDateTime(adddays(pipeline().parameters.start_date, item()), 'yyyy-MM-dd')",
+                    "type": "Expression"
+                  }
+                }
+              },
+              "dependsOn": [
+                {
+                  "activity": "ingest_files_day",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "nb_bronze",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "for_each_day",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/01_bronze",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.end_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1)",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel",
+            "from_date": {
+              "value": "@pipeline().parameters.start_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "nb_silver",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_bronze",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/02_silver",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.end_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1)",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel",
+            "from_date": {
+              "value": "@pipeline().parameters.start_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "nb_gold",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_silver",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/03_gold",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.end_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1)",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel",
+            "from_date": {
+              "value": "@pipeline().parameters.start_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "nb_export_for_synapse",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_gold",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "linkedServiceName": {
+          "referenceName": "ls_databricks",
+          "type": "LinkedServiceReference"
+        },
+        "policy": {
+          "timeout": "0.04:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 120
+        },
+        "typeProperties": {
+          "notebookPath": "/Repos/<folder>/telecom-capstone/databricks/notebooks/04_export_for_synapse",
+          "baseParameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.end_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1)",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            },
+            "secret_scope": "kv-novatel",
+            "from_date": {
+              "value": "@pipeline().parameters.start_date",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "load_synapse",
+        "type": "ExecutePipeline",
+        "typeProperties": {
+          "pipeline": {
+            "referenceName": "pl_load_synapse",
+            "type": "PipelineReference"
+          },
+          "waitOnCompletion": true,
+          "parameters": {
+            "batch_date": {
+              "value": "@pipeline().parameters.end_date",
+              "type": "Expression"
+            },
+            "lookback_days": {
+              "value": "@add(div(sub(ticks(pipeline().parameters.end_date), ticks(pipeline().parameters.start_date)), 864000000000), 1)",
+              "type": "Expression"
+            },
+            "storage_account": {
+              "value": "@pipeline().parameters.storage_account",
+              "type": "Expression"
+            }
+          }
+        },
+        "dependsOn": [
+          {
+            "activity": "nb_export_for_synapse",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

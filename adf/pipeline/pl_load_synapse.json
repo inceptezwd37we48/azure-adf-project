@@ -1,0 +1,191 @@
+{
+  "name": "pl_load_synapse",
+  "properties": {
+    "parameters": {
+      "batch_date": {
+        "type": "string"
+      },
+      "lookback_days": {
+        "type": "string",
+        "defaultValue": "3"
+      },
+      "storage_account": {
+        "type": "string"
+      }
+    },
+    "activities": [
+      {
+        "name": "lkp_tables",
+        "type": "Lookup",
+        "typeProperties": {
+          "source": {
+            "type": "SqlDWSource",
+            "sqlReaderQuery": {
+              "value": "SELECT table_name, load_mode, date_col FROM etl.table_load_config ORDER BY load_order",
+              "type": "Expression"
+            }
+          },
+          "dataset": {
+            "referenceName": "ds_synapse",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "for_each_table",
+        "type": "ForEach",
+        "dependsOn": [
+          {
+            "activity": "lkp_tables",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "items": {
+            "value": "@activity('lkp_tables').output.value",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "load_table",
+              "type": "SqlServerStoredProcedure",
+              "linkedServiceName": {
+                "referenceName": "ls_synapse",
+                "type": "LinkedServiceReference"
+              },
+              "typeProperties": {
+                "storedProcedureName": "etl.usp_load_table",
+                "storedProcedureParameters": {
+                  "table_name": {
+                    "value": {
+                      "value": "@item().table_name",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "export_url": {
+                    "value": {
+                      "value": "@concat('https://', pipeline().parameters.storage_account, '.dfs.core.windows.net/gold/export/', item().table_name, '/', pipeline().parameters.batch_date)",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "load_mode": {
+                    "value": {
+                      "value": "@item().load_mode",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "date_col": {
+                    "value": {
+                      "value": "@item().date_col",
+                      "type": "Expression"
+                    },
+                    "type": "String"
+                  },
+                  "date_from": {
+                    "value": {
+                      "value": "@formatDateTime(adddays(pipeline().parameters.batch_date, sub(1, int(pipeline().parameters.lookback_days))), 'yyyy-MM-dd')",
+                      "type": "Expression"
+                    },
+                    "type": "DateTime"
+                  },
+                  "batch_date": {
+                    "value": {
+                      "value": "@pipeline().parameters.batch_date",
+                      "type": "Expression"
+                    },
+                    "type": "DateTime"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "update_statistics",
+        "type": "SqlServerStoredProcedure",
+        "linkedServiceName": {
+          "referenceName": "ls_synapse",
+          "type": "LinkedServiceReference"
+        },
+        "typeProperties": {
+          "storedProcedureName": "etl.usp_update_statistics",
+          "storedProcedureParameters": {}
+        },
+        "dependsOn": [
+          {
+            "activity": "for_each_table",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "lkp_post_load_checks",
+        "type": "Lookup",
+        "typeProperties": {
+          "source": {
+            "type": "SqlDWSource",
+            "sqlReaderQuery": {
+              "value": "EXEC etl.usp_post_load_checks",
+              "type": "Expression"
+            }
+          },
+          "dataset": {
+            "referenceName": "ds_synapse",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": false
+        },
+        "dependsOn": [
+          {
+            "activity": "update_statistics",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "if_checks_failed",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "lkp_post_load_checks",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@greater(activity('lkp_post_load_checks').output.count, 0)",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [
+            {
+              "name": "fail_post_load",
+              "type": "Fail",
+              "typeProperties": {
+                "message": {
+                  "value": "@concat('Post-load checks failed: ', string(activity('lkp_post_load_checks').output.value))",
+                  "type": "Expression"
+                },
+                "errorCode": "DW_CHECK"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
