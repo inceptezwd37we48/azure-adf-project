@@ -1,9 +1,17 @@
 {
-  "name": "ls_sql_config",
-  "properties": {
-    "type": "AzureSqlDatabase",
-    "typeProperties": {
-      "connectionString": "Data Source=tcp:<sql-server>.database.windows.net,1433;Initial Catalog=sqldb-novatel-config;Encrypt=True;Connection Timeout=30"
-    }
-  }
+	"name": "ls_sql_config",
+	"type": "Microsoft.DataFactory/factories/linkedservices",
+	"properties": {
+		"annotations": [],
+		"type": "AzureSqlDatabase",
+		"typeProperties": {
+			"server": "iz-sqlserver-dbwd37we48.database.windows.net",
+			"database": "izdbwd37we48",
+			"encrypt": "mandatory",
+			"trustServerCertificate": false,
+			"authenticationType": "SQL",
+			"userName": "izadmin",
+			"encryptedCredential": "ew0KICAiVmVyc2lvbiI6ICIyMDE3LTExLTMwIiwNCiAgIlByb3RlY3Rpb25Nb2RlIjogIktleSIsDQogICJTZWNyZXRDb250ZW50VHlwZSI6ICJQbGFpbnRleHQiLA0KICAiQ3JlZGVudGlhbElkIjogIkRBVEFGQUNUT1JZQDU5Njg1NDcwLTk5NTYtNDIxMC1BNjM4LTVGOEQ0QkJFNTY0N18zOWZhOTk0YS1jZjhmLTQwODYtOTllYS04MzNiOWZhZTAxNjMiDQp9"
+		}
+	}
 }
