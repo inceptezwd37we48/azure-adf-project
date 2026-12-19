@@ -8,13 +8,16 @@
     },
     "parameters": {
       "container": {
-        "type": "string"
+        "type": "string",
+        "defaultValue": "landing"
       },
       "folder": {
-        "type": "string"
+        "type": "string",
+        "defaultValue": ""
       },
       "file": {
-        "type": "string"
+        "type": "string",
+        "defaultValue": ""
       }
     },
     "typeProperties": {

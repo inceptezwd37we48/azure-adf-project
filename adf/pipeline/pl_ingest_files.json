@@ -95,7 +95,7 @@
               ],
               "typeProperties": {
                 "dataset": {
-                  "referenceName": "ds_adls_binary",
+                  "referenceName": "ds_adls_folder",
                   "type": "DatasetReference",
                   "parameters": {
                     "container": "sourcedrop",
@@ -159,17 +159,20 @@
                     },
                     "inputs": [
                       {
-                        "referenceName": "ds_adls_binary",
+                        "referenceName": "ds_adls_folder",
                         "type": "DatasetReference",
                         "parameters": {
                           "container": "sourcedrop",
-                          "folder": ""
+                          "folder": {
+                            "value": "@concat(item().source_folder, '/', formatDateTime(pipeline().parameters.batch_date, 'yyyy/MM/dd'))",
+                            "type": "Expression"
+                          }
                         }
                       }
                     ],
                     "outputs": [
                       {
-                        "referenceName": "ds_adls_binary",
+                        "referenceName": "ds_adls_folder",
                         "type": "DatasetReference",
                         "parameters": {
                           "container": "landing",

@@ -1,0 +1,33 @@
+{
+  "name": "ds_adls_folder",
+  "properties": {
+    "type": "Binary",
+    "linkedServiceName": {
+      "referenceName": "ls_adls",
+      "type": "LinkedServiceReference"
+    },
+    "parameters": {
+      "container": {
+        "type": "string",
+        "defaultValue": "landing"
+      },
+      "folder": {
+        "type": "string",
+        "defaultValue": ""
+      }
+    },
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobFSLocation",
+        "fileSystem": {
+          "value": "@dataset().container",
+          "type": "Expression"
+        },
+        "folderPath": {
+          "value": "@dataset().folder",
+          "type": "Expression"
+        }
+      }
+    }
+  }
+}
